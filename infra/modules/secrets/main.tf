@@ -34,20 +34,6 @@ terraform {
 
 locals {
   name = "${var.project}-${var.env}-anthropic-api-key"
-
-  # > ### なぜロール名から 2 形式を組み立てるのか
-  # >
-  # > `aws:PrincipalArn` がロール ARN を返すのかセッション ARN を返すのかは
-  # > 条件によって変わる。推測で片方だけ書くと、**値を投入した本人が
-  # > 読めなくなる**（または Deny が効かない）。
-  # >
-  # > セッション名は毎回変わりうるため、`ArnNotLike` で末尾だけワイルドカードに
-  # > する。ワイルドカードの範囲は 1 つのロールのセッション名に限られ、
-  # > 「誰でも読める」にはならない。
-  admin_arns = [
-    "arn:aws:iam::${var.account_id}:role/${var.admin_role_name}",
-    "arn:aws:sts::${var.account_id}:assumed-role/${var.admin_role_name}/*",
-  ]
 }
 
 resource "aws_secretsmanager_secret" "anthropic" {
@@ -75,33 +61,48 @@ resource "aws_secretsmanager_secret" "anthropic" {
   recovery_window_in_days = var.recovery_window_in_days
 }
 
-# リソースポリシーで二重に守る（docs/06 §3-1）。
-# IAM ロール側の許可と合わせて、読めるのは Lambda 実行ロールだけにする。
+# > ### ⚠️ 「Lambda 以外を Deny」は条件式では正しく書けない（R-21）
+# >
+# > 当初は `ArnNotLike` に許可したいプリンシパルを並べて
+# > 「どれにも一致しなければ Deny」を表そうとしたが、**IAM は単一値キーに
+# > 複数の値を並べると OR で評価する**ため、意図と逆になる。
+# >
+# >     ArnNotLike: [Lambda, adminRole, adminSession*]
+# >
+# >     Lambda からの呼び出し
+# >       → "adminRole に一致しない" が真 → 条件が真 → **Deny が発動**
+# >
+# > 実機で、例外に挙げたロール自身が `explicit deny in a resource-based
+# > policy` で弾かれることを確認した。**この書き方では Lambda も読めない。**
+# >
+# > `NotPrincipal` + `Deny` なら表現できるが、AWS 自身が
+# > 「Deny と同じ文で NotPrincipal を使うのは避けるよう強く推奨」している。
+# > 本番稼働直前に挙動の怪しい構文を入れる判断はしない。
+# >
+# > ### 代わりに Allow だけを書く
+# >
+# > このアカウントで値を読みうるプリンシパルは 3 つしかない。
+# >
+# > | プリンシパル | 読めるか | 根拠 |
+# > |---|---|---|
+# > | Lambda 実行ロール | ✅ | 下の Allow + 自身の IAM ポリシー |
+# > | CI のデプロイロール | ❌ | **ID ベースポリシーで明示的に Deny**（A-167）。条件を使わない単純な Deny なので確実に効く |
+# > | 人間（運用者） | ✅ | 値を投入する当人。読めてよい |
+# >
+# > 4 つ目を作るには IAM ポリシーの付与が必要で、それができるのは運用者だけ。
+# > あわせて **CMK を Secrets Manager 経由に限定**（A-175）している。
+
 resource "aws_secretsmanager_secret_policy" "anthropic" {
   secret_arn = aws_secretsmanager_secret.anthropic.arn
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
-        Sid       = "AllowLambdaRoleOnly"
+        Sid       = "AllowLambdaRole"
         Effect    = "Allow"
         Principal = { AWS = var.reader_role_arn }
         Action    = "secretsmanager:GetSecretValue"
         Resource  = "*"
-      },
-      {
-        Sid       = "DenyEveryoneElse"
-        Effect    = "Deny"
-        Principal = "*"
-        Action    = "secretsmanager:GetSecretValue"
-        Resource  = "*"
-        Condition = {
-          # 人間が CLI から投入・確認する経路は塞がない。
-          # アカウント内の他のプリンシパルによる読み取りだけを拒否する
-          ArnNotLike = {
-            "aws:PrincipalArn" = concat([var.reader_role_arn], local.admin_arns)
-          }
-        }
       },
     ]
   })

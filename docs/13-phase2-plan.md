@@ -394,6 +394,7 @@ Phase 2 の設計を、**実際のコードが Lambda で動くか**という観
 > | **R-14** OIDC の sub に数値 ID が必要 | ✅ **修正済み**（2026-11-27）。実機のクレームを確認して判明。bootstrap の再 apply が必要 |
 > | **R-15** Lambda のメモリ上限 512MB | ✅ **修正済み**（2026-11-27）。dev の apply で発覚。実測で 512MB は約 10 年分もつ |
 > | **R-16** CI に secrets CMK が必要 | ✅ **修正済み**（2026-11-27）。`kms:ViaService` で Secrets Manager 経由に限定。bootstrap の再 apply が必要 |
+> | **R-21** リソースポリシーの Deny が Lambda も拒否していた | ✅ **修正済み**（2026-11-29）。**本番を止める不具合**。deploy-prod の再実行が必要 |
 > | **R-20** 2 個目の Amplify アプリが作れない | 🔴 **回避策を実装**（2026-11-29）。1 アプリ・環境別ブランチ + IAM のブランチ単位分離 |
 > | ~~R-17~~ Amplify の CreateApp スロットリング | **R-20 に発展**。レート制限ではなかった | ⏳ **時間を置いて再 apply**。コード変更は不要。**アプリ数は 1/25 でクォータ余裕あり**＝純粋な API レート制限 |
 > | **R-18** `GetResourcePolicy` が不足 | ✅ **修正済み**（2026-11-27）。bootstrap の再 apply が必要 |
@@ -728,6 +729,75 @@ TagResource / UntagResource
 > KmsKeyId: arn:aws:kms:...:key/6b2a2dd7-...
 > HasValue: false   ← 設計どおり（A-33）
 > ```
+
+---
+
+### ✅ R-21. 「Lambda 以外を Deny」は条件式では書けなかった（**本番を止める不具合**）
+
+**[確認済: 実機 2026-11-29]**
+
+投入したキーの長さを確認しようとしたところ、**例外に挙げたロール自身が
+拒否されました**。
+
+```
+AccessDeniedException: User: .../assumed-role/AccountFullAccessRole/...
+is not authorized to perform: secretsmanager:GetSecretValue
+with an explicit deny in a resource-based policy
+```
+
+リソースポリシーはこうなっていました。
+
+```json
+"Condition": {
+  "ArnNotLike": {
+    "aws:PrincipalArn": [
+      "arn:aws:iam::...:role/s-and-p-prod-lambda",
+      "arn:aws:iam::...:role/AccountFullAccessRole",
+      "arn:aws:sts::...:assumed-role/AccountFullAccessRole/*"
+    ]
+  }
+}
+```
+
+#### 原因: 単一値キーに複数の値を並べると OR で評価される
+
+```
+ken さんのロール = 3 番目のパターンに一致する
+  しかし "1 番目に一致しない" が真
+  → OR で条件全体が真
+  → Deny が発動
+```
+
+**否定演算子に複数値を並べても「どれにも一致しない」にはなりません。**
+IAM のよく知られた落とし穴で、私が踏みました。
+
+#### これは Lambda も拒否します
+
+同じ評価なので、**Lambda からの呼び出しも Deny されます**。
+つまり **12/1 の初回実行が「キーを読めない」で失敗していました**。
+長さの確認をしていなければ、本番当日まで気づけませんでした。
+
+#### 対処: Allow だけを書く
+
+`NotPrincipal` + `Deny` なら表現できますが、**AWS 自身が「Deny と同じ文で
+`NotPrincipal` を使うのは避けるよう強く推奨」**しています。本番稼働直前に
+挙動の怪しい構文を入れる判断はしません。
+
+このアカウントで値を読みうるプリンシパルは 3 つだけです。
+
+| プリンシパル | 読めるか | 根拠 |
+|---|---|---|
+| Lambda 実行ロール | ✅ | リソースポリシーの Allow + 自身の IAM ポリシー |
+| CI のデプロイロール | ❌ | **ID ベースポリシーで明示的に Deny**（A-167）。**条件を使わない単純な Deny なので確実に効く** |
+| 人間（運用者） | ✅ | 値を投入する当人。読めてよい |
+
+4 つ目を作るには IAM ポリシーの付与が必要で、それができるのは運用者だけです。
+あわせて **CMK を Secrets Manager 経由に限定**（A-175）しています。
+
+> **教訓（A-185）: 否定演算子に複数値を並べない。**
+> 「X 以外を拒否」を条件式で書こうとしたら、まず疑ってください。
+> そして **権限は「拒否されるはずのもの」だけでなく「許可されるはずのもの」も
+> 実際に試す**。今回は許可側を試して初めて露見しました。
 
 ---
 
