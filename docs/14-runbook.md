@@ -74,11 +74,19 @@ open output/index.html
 `provider = anthropic`（既定）では **Claude API のキー**を使います。
 
 ```bash
-# どちらか一方。ant CLI でログイン済みならキーは不要
-export ANTHROPIC_API_KEY='sk-ant-...'
-# または
+# ant CLI でログイン済みならキーは不要（ローカルはこれが推奨）
 ant auth login
 ```
+
+キーを使う場合は **`export ANTHROPIC_API_KEY='sk-ant-...'` と直接打たない**
+でください。`~/.zsh_history` に平文で残ります（A-184）。
+
+```bash
+read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+```
+
+`.env` に書く方法もあります（`.gitignore` 済み）。いずれにせよ
+**キーをチャットやコマンドラインに貼らない**のが原則です。
 
 `.env` に書く場合はリポジトリ直下に置いてください（`.gitignore` 済み）。
 

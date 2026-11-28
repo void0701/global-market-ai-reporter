@@ -154,7 +154,8 @@ sudo installer -pkg /tmp/AWSCLIV2.pkg -target /
 
 ```bash
 # 値を一時ファイルに書いて投入し、投入後に必ず削除する
-printf '%s' 'sk-ant-...' > "$HOME/anthropic-key.txt"
+# read -rs は入力を画面にもヒストリにも出さない
+read -rs NEWKEY && printf '%s' "$NEWKEY" > "$HOME/anthropic-key.txt" && unset NEWKEY
 
 aws secretsmanager put-secret-value \
   --secret-id s-and-p-prod-anthropic-api-key \
@@ -171,7 +172,25 @@ rm "$HOME/anthropic-key.txt"
 > **`~` は AWS CLI が展開しません。** `file://~/...` ではなく
 > `file://$HOME/...`（シェルが展開する形）にしてください。
 >
-> ファイル経由にするのは**シェル履歴にキーを残さない**ためです。
+> ### 🔴 キーをコマンドラインに直接書かない（A-184）
+>
+> `printf '%s' 'sk-ant-...'` と書くと **`~/.zsh_history` にキーが平文で
+> 残ります**。手順書がこの形になっていたため実際に漏洩を招きました。
+>
+> `read -rs` を使えば入力は画面にもヒストリにも出ません。ファイル経由に
+> するのは、`--secret-string 'sk-ant-...'` と直書きした場合も同様に
+> 履歴に残るためです。
+>
+> **漏洩したキーは Console で即座に無効化し、作り直してください。**
+> 履歴の掃除だけでは不十分です（チャットやスクリーンショット等、
+> 掃除できない場所に残っている可能性があるため）。
+>
+> ```bash
+> grep -v 'sk-ant-' ~/.zsh_history > ~/.zsh_history.new \
+>   && mv ~/.zsh_history.new ~/.zsh_history
+> ```
+>
+> その後ターミナルを開き直す（メモリ上の履歴が書き戻るのを防ぐ）。
 ```
 
 > **なぜ手動か:** Terraform で管理すると **state ファイルに平文で記録されます**
