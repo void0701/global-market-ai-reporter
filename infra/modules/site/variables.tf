@@ -26,3 +26,14 @@ variable "noncurrent_version_days" {
   type        = number
   default     = 90
 }
+
+variable "existing_app_id" {
+  description = <<-EOT
+    既存の Amplify アプリ ID。指定するとアプリを新規作成せず、
+    そのアプリに**環境用のブランチだけ**を作る（R-20 の回避策）。
+
+    null なら従来どおりアプリを新規作成する。
+  EOT
+  type        = string
+  default     = null
+}

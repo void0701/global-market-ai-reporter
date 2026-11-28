@@ -362,7 +362,8 @@ Phase 2 の設計を、**実際のコードが Lambda で動くか**という観
 > | **R-14** OIDC の sub に数値 ID が必要 | ✅ **修正済み**（2026-11-27）。実機のクレームを確認して判明。bootstrap の再 apply が必要 |
 > | **R-15** Lambda のメモリ上限 512MB | ✅ **修正済み**（2026-11-27）。dev の apply で発覚。実測で 512MB は約 10 年分もつ |
 > | **R-16** CI に secrets CMK が必要 | ✅ **修正済み**（2026-11-27）。`kms:ViaService` で Secrets Manager 経由に限定。bootstrap の再 apply が必要 |
-> | **R-17** Amplify の CreateApp スロットリング | ⏳ **時間を置いて再 apply**。コード変更は不要。**アプリ数は 1/25 でクォータ余裕あり**＝純粋な API レート制限 |
+> | **R-20** 2 個目の Amplify アプリが作れない | 🔴 **回避策を実装**（2026-11-29）。1 アプリ・環境別ブランチ + IAM のブランチ単位分離 |
+> | ~~R-17~~ Amplify の CreateApp スロットリング | **R-20 に発展**。レート制限ではなかった | ⏳ **時間を置いて再 apply**。コード変更は不要。**アプリ数は 1/25 でクォータ余裕あり**＝純粋な API レート制限 |
 > | **R-18** `GetResourcePolicy` が不足 | ✅ **修正済み**（2026-11-27）。bootstrap の再 apply が必要 |
 > | **R-19** シークレット名が 7 日ロックされた | ✅ **修正済み**（2026-11-27）。猶予を 0 に。既存の名前は `--force-delete-without-recovery` で解放する |
 > | R-9 / R-12 | 未着手 |
@@ -695,6 +696,77 @@ TagResource / UntagResource
 > KmsKeyId: arn:aws:kms:...:key/6b2a2dd7-...
 > HasValue: false   ← 設計どおり（A-33）
 > ```
+
+---
+
+### 🔴 R-20. このアカウントでは **2 個目の Amplify アプリを作れない**（仮説）
+
+**[確認済: 実機 2026-11-27〜29 / 原因は要確認]**
+
+prod の `CreateApp` が **2 日以上**同じエラーを返し続けています。
+
+```
+BadRequestException: Rate exceeded while calling CreateApp,
+please slow down or try again later.
+```
+
+| 観察 | 示すこと |
+|---|---|
+| 2 日経っても解けない | **レート制限ではない** |
+| `400 BadRequestException` | 本来のスロットリングは `429 TooManyRequestsException` |
+| アプリ数 1 / クォータ 25 | API 上は数の上限ではない |
+| dev の 1 個目は成功した | 1 個までは作れる |
+
+**文面が実態を表していないパターン**で、CloudFront の
+`Your account must be verified ... contact AWS Support`（docs/06 §8）と
+同じ系統だと見ています。このアカウント方式では **Amplify アプリが 1 個まで**
+という制約がある、という仮説です。**[要確認]**
+
+#### 回避策: 1 アプリ・環境ごとに別ブランチ
+
+Amplify はブランチごとに URL が分かれます。
+
+```
+dev  : https://main.d1n0lq42v7heub.amplifyapp.com
+prod : https://prod.d1n0lq42v7heub.amplifyapp.com
+```
+
+`module.site` に `existing_app_id` を足し、指定時は**アプリを作らず
+ブランチだけを作る**ようにしました（A-179）。
+
+#### 安全性はどう担保するか
+
+アプリを共有すると「dev のデプロイが prod のサイトを上書きする」risk が
+生まれます。**ここを IAM のブランチ単位で止めます**（A-180）。
+
+```hcl
+resources = [
+  var.amplify_branch_arn,            # apps/<appId>/branches/<branch>
+  "${var.amplify_branch_arn}/*",
+]
+```
+
+`CreateDeployment` / `StartDeployment` / `GetJob` / `GetBranch` を
+**自分のブランチだけ**に絞ります。`GetApp` はアプリ単位でしか指定できない
+ので読み取り専用で別文に分けました。
+
+| 項目 | アプリ分離（当初） | ブランチ分離（回避策） |
+|---|---|---|
+| URL | 別 | **別** |
+| デプロイの隔離 | リソースレベル | **IAM のブランチ単位** |
+| アプリ設定（カスタムルール等） | 独立 | **共有**（本構成では未使用） |
+| アプリ削除の影響 | 片方のみ | **両方止まる** → `prevent_destroy` を付けた |
+
+**失うものはアプリ設定の独立性だけ**で、本構成では使っていません。
+
+#### 元に戻せるようにしてある
+
+アプリを自前で作れるようになったら `amplify_existing_app_id` を空にする
+だけで、従来のアプリ分離構成に戻ります。
+
+> **まだ仮説です。** 決定的な検証は「dev のアプリを削除して prod を
+> apply する」ですが、成功しても失敗しても dev の配信が止まるため
+> 実施していません。回避策のほうが副作用が小さいと判断しました。
 
 ---
 

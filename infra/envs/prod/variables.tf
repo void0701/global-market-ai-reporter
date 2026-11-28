@@ -40,3 +40,20 @@ variable "monthly_budget_usd" {
   type    = number
   default = 20
 }
+
+variable "amplify_existing_app_id" {
+  description = <<-EOT
+    既存の Amplify アプリ ID。このアカウントでは 2 個目のアプリを作れない
+    ため（R-20）、dev のアプリを共有して prod は別ブランチを使う。
+
+    アプリを自前で作れるようになったら null に戻す。
+  EOT
+  type        = string
+  default     = null
+}
+
+variable "amplify_branch" {
+  description = "prod 用のブランチ名。URL は https://<branch>.<appId>.amplifyapp.com"
+  type        = string
+  default     = "prod"
+}

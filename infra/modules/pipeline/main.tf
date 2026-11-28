@@ -118,13 +118,25 @@ data "aws_iam_policy_document" "lambda" {
       "amplify:CreateDeployment",
       "amplify:StartDeployment",
       "amplify:GetJob",
-      "amplify:GetApp",
       "amplify:GetBranch",
     ]
+    # > ### アプリを環境間で共有する場合、ここがほぼ唯一の防壁
+    # >
+    # > 1 アプリ・環境別ブランチの構成（R-20）では、**ブランチ単位まで
+    # > 絞らないと dev のデプロイが prod のサイトを上書きできてしまう**。
+    # > アプリ自体の読み取りだけはブランチ ARN では表現できないので分ける。
     resources = [
-      "arn:aws:amplify:${var.region}:${var.account_id}:apps/${var.amplify_app_id}",
-      "arn:aws:amplify:${var.region}:${var.account_id}:apps/${var.amplify_app_id}/*",
+      var.amplify_branch_arn,
+      "${var.amplify_branch_arn}/*",
     ]
+  }
+
+  statement {
+    sid    = "ReadAmplifyApp"
+    effect = "Allow"
+    # GetApp はアプリ単位でしか指定できない。読み取りのみ
+    actions   = ["amplify:GetApp"]
+    resources = ["arn:aws:amplify:${var.region}:${var.account_id}:apps/${var.amplify_app_id}"]
   }
 
   statement {

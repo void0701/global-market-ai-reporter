@@ -36,6 +36,11 @@ module "site" {
   project    = local.project
   env        = local.env
   account_id = data.aws_caller_identity.current.account_id
+
+  # このアカウントでは 2 個目の Amplify アプリを作れない（R-20）。
+  # dev のアプリを共有し、prod は別ブランチを使う
+  existing_app_id = var.amplify_existing_app_id
+  branch          = var.amplify_branch
 }
 
 module "pipeline" {
@@ -46,10 +51,11 @@ module "pipeline" {
   region     = var.region
   account_id = data.aws_caller_identity.current.account_id
 
-  bucket         = module.site.bucket
-  bucket_arn     = module.site.bucket_arn
-  amplify_app_id = module.site.amplify_app_id
-  amplify_branch = module.site.amplify_branch
+  bucket             = module.site.bucket
+  bucket_arn         = module.site.bucket_arn
+  amplify_app_id     = module.site.amplify_app_id
+  amplify_branch     = module.site.amplify_branch
+  amplify_branch_arn = module.site.amplify_branch_arn
 
   lambda_zip_path = var.lambda_zip_path
 

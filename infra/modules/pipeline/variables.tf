@@ -32,6 +32,11 @@ variable "amplify_branch" {
   type = string
 }
 
+variable "amplify_branch_arn" {
+  description = "デプロイ権限をこのブランチだけに絞る（R-20 の共有構成では必須）"
+  type        = string
+}
+
 # ---- secrets モジュールの出力（prod のみ。dev は null） ----
 
 variable "secret_arn" {

@@ -108,7 +108,28 @@ resource "aws_s3_bucket_lifecycle_configuration" "data" {
 #   （A-141 / docs/13 §8 R-3）。
 # ---------------------------------------------------------------------------
 
+# > ### ⚠️ `existing_app_id` を渡すとアプリを新規作成しない（docs/13 §8 R-20）
+# >
+# > このアカウントでは **2 個目の Amplify アプリを作れない**。`CreateApp` が
+# > 2 日以上 `BadRequestException: Rate exceeded` を返し続けた
+# > （本来のスロットリングは `429 TooManyRequestsException` なので、
+# > CloudFront の「アカウント未検証」と同じ文面不一致）。
+# >
+# > 回避として **1 アプリ・環境ごとに別ブランチ**を使えるようにする。
+# > ブランチごとに URL が分かれ、IAM もブランチ単位で絞れるため、
+# > 「dev のデプロイが prod のサイトを上書きする」事故は防げる。
+# >
+# > アプリを自前で作れるようになったら `existing_app_id = null` に戻すだけ。
+
+locals {
+  create_app = var.existing_app_id == null
+  app_id     = local.create_app ? aws_amplify_app.site[0].id : var.existing_app_id
+  app_domain = local.create_app ? aws_amplify_app.site[0].default_domain : "${var.existing_app_id}.amplifyapp.com"
+}
+
 resource "aws_amplify_app" "site" {
+  count = local.create_app ? 1 : 0
+
   name     = local.name
   platform = "WEB"
 
@@ -121,10 +142,15 @@ resource "aws_amplify_app" "site" {
   # 存在しないパスは `301 /nope/` を 1 回経て 404 で終わることを実機で
   # 確認済み（docs/13 §8 R-10）。SPA 用のフォールバックを入れると
   # 404 が 200 になってしまい、検証済みの挙動を壊す。
+
+  lifecycle {
+    # アプリを共有する構成では、削除すると**両環境の配信が止まる**
+    prevent_destroy = true
+  }
 }
 
 resource "aws_amplify_branch" "main" {
-  app_id      = aws_amplify_app.site.id
+  app_id      = local.app_id
   branch_name = var.branch
   stage       = var.env == "prod" ? "PRODUCTION" : "DEVELOPMENT"
 

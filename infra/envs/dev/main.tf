@@ -30,10 +30,11 @@ module "pipeline" {
   region     = var.region
   account_id = data.aws_caller_identity.current.account_id
 
-  bucket         = module.site.bucket
-  bucket_arn     = module.site.bucket_arn
-  amplify_app_id = module.site.amplify_app_id
-  amplify_branch = module.site.amplify_branch
+  bucket             = module.site.bucket
+  bucket_arn         = module.site.bucket_arn
+  amplify_app_id     = module.site.amplify_app_id
+  amplify_branch     = module.site.amplify_branch
+  amplify_branch_arn = module.site.amplify_branch_arn
 
   lambda_zip_path = var.lambda_zip_path
 

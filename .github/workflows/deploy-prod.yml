@@ -34,6 +34,10 @@ env:
   TF_VAR_secrets_kms_key_arn: ${{ vars.SECRETS_KMS_KEY_ARN }}
   TF_VAR_admin_role_name: ${{ vars.ADMIN_ROLE_NAME }}
 
+  # このアカウントでは 2 個目の Amplify アプリを作れない（R-20）。
+  # 空なら従来どおりアプリを新規作成する
+  TF_VAR_amplify_existing_app_id: ${{ vars.AMPLIFY_EXISTING_APP_ID }}
+
 jobs:
   deploy:
     name: prod へ apply

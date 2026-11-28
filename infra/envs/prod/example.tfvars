@@ -14,3 +14,9 @@ model_id      = "claude-opus-5"
 provider_name = "anthropic"
 
 monthly_budget_usd = 20
+
+# このアカウントでは 2 個目の Amplify アプリを作れない（R-20）。
+# dev のアプリ ID を入れると、prod は別ブランチだけを作る。
+# 自前でアプリを作れるようになったらこの行を消す。
+amplify_existing_app_id = "d1n0lq42v7heub"
+amplify_branch          = "prod"

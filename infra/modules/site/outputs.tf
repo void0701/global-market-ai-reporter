@@ -7,7 +7,12 @@ output "bucket_arn" {
 }
 
 output "amplify_app_id" {
-  value = aws_amplify_app.site.id
+  value = local.app_id
+}
+
+output "amplify_branch_arn" {
+  description = "Lambda の IAM をブランチ単位に絞るために使う"
+  value       = aws_amplify_branch.main.arn
 }
 
 output "amplify_branch" {
@@ -16,5 +21,5 @@ output "amplify_branch" {
 
 output "site_url" {
   description = "公開 URL（当面は既定ドメイン / A-52）"
-  value       = "https://${aws_amplify_branch.main.branch_name}.${aws_amplify_app.site.default_domain}"
+  value       = "https://${aws_amplify_branch.main.branch_name}.${local.app_domain}"
 }
