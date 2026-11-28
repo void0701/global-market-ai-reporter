@@ -65,9 +65,38 @@ def _load_api_key(secret_id: str | None, client: Any | None = None) -> None:
     secret = resp.get("SecretString")
     if not secret:
         raise RuntimeError(f"シークレットが空です: {secret_id}")
-    os.environ[API_KEY_ENV] = secret.strip()
+    os.environ[API_KEY_ENV] = _clean_secret(secret, secret_id)
     _secret_loaded = True
     log.info(logger, "API キーを Secrets Manager から取得", secret_id=secret_id)
+
+
+def _clean_secret(raw: str, secret_id: str) -> str:
+    """投入時の形式ゆれを吸収する.
+
+    **期待するのは素のキー文字列**（``sk-ant-...``）。ただし
+    ``--secret-string file://key.json`` の案内から JSON のつもりで
+    ``"sk-ant-..."`` と引用符付きで入れてしまう事故が起きやすい
+    （実際に手順書が誤っていた / A-182）。そのまま使うと**引用符ごと
+    キーになり 401 になる**ため、ここで落とす。
+
+    JSON オブジェクトが入っていた場合は、原因が分かるエラーにする。
+    推測で値を取り出すと、間違ったフィールドを拾って同じ 401 を
+    引き起こしかねない。
+    """
+    value = raw.strip()
+    if value.startswith("{"):
+        raise RuntimeError(
+            f"シークレット {secret_id} に JSON オブジェクトが入っています。"
+            "素のキー文字列（sk-ant-...）を投入してください"
+        )
+    # 前後の引用符を剥がす（シングル / ダブル両方）
+    for quote in ('"', "'"):
+        if len(value) >= 2 and value.startswith(quote) and value.endswith(quote):
+            value = value[1:-1].strip()
+            break
+    if not value:
+        raise RuntimeError(f"シークレット {secret_id} の値が引用符だけです")
+    return value
 
 
 def _publisher(bucket: str | None, settings: Settings) -> Publisher:

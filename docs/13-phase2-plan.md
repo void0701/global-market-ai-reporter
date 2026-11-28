@@ -154,11 +154,24 @@ sudo installer -pkg /tmp/AWSCLIV2.pkg -target /
 
 ```bash
 # 値を一時ファイルに書いて投入し、投入後に必ず削除する
+printf '%s' 'sk-ant-...' > "$HOME/anthropic-key.txt"
+
 aws secretsmanager put-secret-value \
   --secret-id s-and-p-prod-anthropic-api-key \
-  --secret-string file://./key.json
+  --secret-string "file://$HOME/anthropic-key.txt"
 
-rm key.json
+rm "$HOME/anthropic-key.txt"
+
+> ### ⚠️ 中身は**素のキー文字列**。JSON にしない
+>
+> ハンドラは取得した値をそのまま使うため、`"sk-ant-..."` と引用符付きで
+> 入れると**引用符ごとキーになり 401 になります**。拡張子を `.txt` に
+> しているのは JSON だと誤解しないためです。
+>
+> **`~` は AWS CLI が展開しません。** `file://~/...` ではなく
+> `file://$HOME/...`（シェルが展開する形）にしてください。
+>
+> ファイル経由にするのは**シェル履歴にキーを残さない**ためです。
 ```
 
 > **なぜ手動か:** Terraform で管理すると **state ファイルに平文で記録されます**

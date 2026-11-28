@@ -9,8 +9,12 @@
 #    ```bash
 #    aws secretsmanager put-secret-value \
 #      --secret-id "$(terraform output -raw secret_id)" \
-#      --secret-string file://./key.json
-#    rm key.json   # ← リポジトリ外に作り、投入後すぐ消す
+#      --secret-string "file://$HOME/anthropic-key.txt"
+#    rm "$HOME/anthropic-key.txt"
+#    ```
+#
+#    **中身は素のキー文字列**（sk-ant-...）。JSON にすると引用符ごとキーに
+#    なり 401 になる（A-182）。`~` は AWS CLI が展開しないので $HOME を使う。
 #    ```
 #
 # 2. **通知先の購読登録**（A-143。リポジトリが public なのでアドレスを置かない）

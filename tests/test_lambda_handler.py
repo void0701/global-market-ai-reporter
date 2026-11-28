@@ -215,3 +215,41 @@ def test_root_pages_still_reach_s3(aws, fake_rss, fake_market):
     lh.handler({"report_type": "daily", "date": "2026-11-21", "dry_run": True})
     for key in ("index.html", "archive.html"):
         assert key in aws.s3.objects, key
+
+
+# ------------------------------------------------- シークレットの形式ゆれ
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("sk-ant-plain", "sk-ant-plain"),
+        ("  sk-ant-spaces  ", "sk-ant-spaces"),
+        ("sk-ant-newline\n", "sk-ant-newline"),
+        ('"sk-ant-double"', "sk-ant-double"),
+        ("'sk-ant-single'", "sk-ant-single"),
+        ('  "sk-ant-both"  \n', "sk-ant-both"),
+    ],
+)
+def test_secret_formats_are_normalised(monkeypatch, stored, expected):
+    """引用符付きで投入してしまう事故を吸収する（A-182）."""
+    monkeypatch.delenv(lh.API_KEY_ENV, raising=False)
+    monkeypatch.setattr(lh, "_secret_loaded", False)
+    lh._load_api_key("sid", client=FakeSecrets({"sid": stored}))
+    assert os.environ[lh.API_KEY_ENV] == expected
+
+
+def test_json_object_secret_gives_an_actionable_error(monkeypatch):
+    """推測で値を取り出すと別の 401 を招くので、原因が分かる形で落とす."""
+    monkeypatch.delenv(lh.API_KEY_ENV, raising=False)
+    monkeypatch.setattr(lh, "_secret_loaded", False)
+    secrets = FakeSecrets({"sid": '{"ANTHROPIC_API_KEY": "sk-ant-x"}'})
+    with pytest.raises(RuntimeError, match="素のキー文字列"):
+        lh._load_api_key("sid", client=secrets)
+
+
+def test_quotes_only_secret_is_rejected(monkeypatch):
+    monkeypatch.delenv(lh.API_KEY_ENV, raising=False)
+    monkeypatch.setattr(lh, "_secret_loaded", False)
+    with pytest.raises(RuntimeError, match="引用符だけ"):
+        lh._load_api_key("sid", client=FakeSecrets({"sid": '""'}))

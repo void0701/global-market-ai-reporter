@@ -27,7 +27,8 @@ output "manual_steps" {
     1) API キーの投入
        aws secretsmanager put-secret-value \
          --secret-id ${module.secrets.secret_id} \
-         --secret-string file://./key.json && rm key.json
+         --secret-string "file://$HOME/anthropic-key.txt"
+       # 中身は素のキー文字列（JSON にしない / A-182）
 
     2) 通知先の購読登録（この後、確認メールのリンクを開く）
        aws sns subscribe \

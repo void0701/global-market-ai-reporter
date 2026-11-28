@@ -11,8 +11,13 @@
 # > ```bash
 # > aws secretsmanager put-secret-value \
 # >   --secret-id <このモジュールの出力 secret_id> \
-# >   --secret-string file://./key.json
-# > rm key.json   # ← リポジトリ外に作り、投入後すぐ消す
+# >   --secret-string "file://$HOME/anthropic-key.txt"
+# > rm "$HOME/anthropic-key.txt"   # ← リポジトリ外に作り、投入後すぐ消す
+# > ```
+# >
+# > **中身は素のキー文字列**（`sk-ant-...`）。JSON にすると引用符ごと
+# > キーになり 401 になる（A-182）。`~` は AWS CLI が展開しないので
+# > `$HOME` を使う。
 # > ```
 #
 # **prod だけが呼ぶ。** dev にはシークレットを作らない（A-28 / A-140）。
