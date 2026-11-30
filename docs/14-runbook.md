@@ -161,6 +161,29 @@ AllFeedsEmptyError
 ネットワークか、収集ウィンドウの設定を確認してください。この場合は
 レポートを生成せずに終了します（前日分の `index.html` を壊しません / A-54）。
 
+### API が 400 を返す（本番 / ローカルとも）
+
+**`Error code: 400` だけでは原因が分かりません。** 本文を見てください。
+
+```bash
+read -rs KEY && curl -s https://api.anthropic.com/v1/messages \
+  -H "x-api-key: $KEY" -H "anthropic-version: 2023-06-01" \
+  -H "content-type: application/json" \
+  -d '{"model":"claude-opus-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}' \
+  | python3 -m json.tool; unset KEY
+```
+
+`read -rs` なのでキーは履歴に残りません。よくある原因:
+
+| 本文に含まれる語 | 原因 | 対処 |
+|---|---|---|
+| `credit balance is too low` | **クレジット残高不足** | Billing でチャージ + 自動リロード |
+| `invalid x-api-key` | キーが無効 / 失効 | キーを再発行して投入し直す |
+| `not_found` + モデル名 | そのキーでモデルが使えない | `settings.toml` の `model_id` を見直す |
+
+> 本番の Lambda でも、**`BedrockAnalysisError: API エラー 400: <本文>` の形で
+> ログと SNS 通知に本文が出ます**（A-191）。CloudWatch Logs で確認できます。
+
 ### 認証エラー
 
 ```bash

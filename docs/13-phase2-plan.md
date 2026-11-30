@@ -394,6 +394,7 @@ Phase 2 の設計を、**実際のコードが Lambda で動くか**という観
 > | **R-14** OIDC の sub に数値 ID が必要 | ✅ **修正済み**（2026-11-27）。実機のクレームを確認して判明。bootstrap の再 apply が必要 |
 > | **R-15** Lambda のメモリ上限 512MB | ✅ **修正済み**（2026-11-27）。dev の apply で発覚。実測で 512MB は約 10 年分もつ |
 > | **R-16** CI に secrets CMK が必要 | ✅ **修正済み**（2026-11-27）。`kms:ViaService` で Secrets Manager 経由に限定。bootstrap の再 apply が必要 |
+> | **R-23** API エラーの本文が見えない | 🔶 **ログを改善**（2026-11-30）。原因は残高不足の可能性が高い（要確認） |
 > | **R-22** `dist-info` を削って Lambda が起動しない | ✅ **修正済み**（2026-11-30）。ビルドと CI に import 検証を追加 |
 > | **R-21** リソースポリシーの Deny が Lambda も拒否していた | ✅ **修正済み**（2026-11-29）。**本番を止める不具合**。deploy-prod の再実行が必要 |
 > | **R-20** 2 個目の Amplify アプリが作れない | 🔴 **回避策を実装**（2026-11-29）。1 アプリ・環境別ブランチ + IAM のブランチ単位分離 |
@@ -730,6 +731,52 @@ TagResource / UntagResource
 > KmsKeyId: arn:aws:kms:...:key/6b2a2dd7-...
 > HasValue: false   ← 設計どおり（A-33）
 > ```
+
+---
+
+### 🔶 R-23. API エラーの本文が見えず原因が分からなかった
+
+**[確認済: 実機 2026-11-30]**
+
+R-22 を直して再実行したところ、import は通り **Anthropic API の呼び出しで
+400** になりました。しかしエラーがこれだけでした。
+
+```
+{"errorMessage": "Error code: 400", "errorType": "BadRequestError", ...}
+```
+
+**原因が分かりません。** SDK の `APIStatusError` を `str()` すると
+ステータスコードしか出ず、本文（残高不足・モデル未許可・パラメータ不正など）が
+捨てられていました。私のコードが本文を残していなかったためです。
+
+#### 対処: 本文と対処方法を例外に畳み込む（A-191）
+
+```
+BedrockAnalysisError: API エラー 400: Your credit balance is too low to access the API
+→ Claude Console の Billing でクレジットを追加し、自動リロードを
+  有効にしてください: https://platform.claude.com/settings/billing
+```
+
+よくある原因には**次に何をすべきか**まで出すようにしました。
+
+| 本文に含まれる語 | 付記されるヒント |
+|---|---|
+| `credit balance` / `insufficient` | Billing でチャージ + 自動リロード |
+| `not_found` + モデル | `settings.toml` / `BEDROCK_MODEL_ID` を見直す |
+| 401 / 403 | キーの有効性を確認 |
+
+ステータスコードを持たない例外は**包みません**（本当の原因を隠さないため）。
+テスト 6 本で固定しました。
+
+#### 現時点で最も疑わしいのは残高不足
+
+**残高不足は 401 ではなく 400 を返します。** 新規発行した API キーで、
+まだ Claude Console の Billing 設定（手順 ④）が済んでいないため、
+これが本線だと見ています。**[要確認]**
+
+> ローカル実行は `ant auth login`（ユーザースコープ）で動いており、
+> **API キーとは課金経路が異なる可能性**があります。ローカルが動くことは
+> API キーに残高があることの証拠になりません。
 
 ---
 

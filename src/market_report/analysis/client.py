@@ -70,6 +70,43 @@ class BedrockAnalysisError(RuntimeError):
     """解析呼び出しが最終的に失敗した."""
 
 
+def _with_api_detail(exc: Exception) -> Exception:
+    """API エラーの本文を例外メッセージに畳み込む.
+
+    SDK の ``APIStatusError`` を ``str()`` すると **``Error code: 400`` しか
+    出ず、原因（残高不足・モデル未許可・パラメータ不正など）が分からない**
+    （docs/13 §8 R-23 で実際に詰まった）。本文を必ず残す。
+    """
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        return exc
+
+    detail = ""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        inner = body.get("error")
+        detail = str(inner.get("message") or inner) if isinstance(inner, dict) else str(body)
+    if not detail:
+        detail = str(getattr(exc, "message", "") or "")
+
+    hint = ""
+    lowered = detail.lower()
+    if "credit balance" in lowered or "insufficient" in lowered:
+        hint = (
+            "\n→ Claude Console の Billing でクレジットを追加し、"
+            "自動リロードを有効にしてください: "
+            "https://platform.claude.com/settings/billing"
+        )
+    elif "not_found" in lowered or "model" in lowered and "not" in lowered:
+        hint = (
+            "\n→ モデル ID がこのキーで使えるか確認してください（settings.toml / BEDROCK_MODEL_ID）"
+        )
+    elif status in (401, 403):
+        hint = "\n→ API キーが有効か確認してください: https://platform.claude.com/settings/keys"
+
+    return BedrockAnalysisError(f"API エラー {status}: {detail or '(本文なし)'}{hint}")
+
+
 class CredentialsError(RuntimeError):
     """AWS 認証情報を解決できない（セットアップ未完了）."""
 
@@ -207,6 +244,8 @@ class BedrockAnalyzer:
             if "credential" in str(exc).lower():
                 raise CredentialsError(CREDENTIALS_HELP) from exc
             raise
+        except Exception as exc:  # noqa: BLE001 - API エラーの本文を必ず残す
+            raise _with_api_detail(exc) from exc
 
         latency_ms = int((time.perf_counter() - started) * 1000)
         text_blocks: list[str] = []
