@@ -253,3 +253,28 @@ def test_quotes_only_secret_is_rejected(monkeypatch):
     monkeypatch.setattr(lh, "_secret_loaded", False)
     with pytest.raises(RuntimeError, match="引用符だけ"):
         lh._load_api_key("sid", client=FakeSecrets({"sid": '""'}))
+
+
+def test_dry_run_checks_that_dependencies_import(aws, fake_rss, fake_market, monkeypatch):
+    """ドライランでも依存の import を試す（R-22 / A-188）.
+
+    ドライランは LLM を呼ばないため、import 不備を素通りさせてしまう。
+    実際に zip から dist-info を削って httpx2 が import できない状態を
+    dev のスモークテストが検出できなかった。
+    """
+    called = []
+    monkeypatch.setattr(lh, "_preflight_imports", lambda: called.append(1))
+    lh.handler({"report_type": "daily", "date": "2026-11-21", "dry_run": True})
+    assert called == [1]
+
+
+def test_broken_dependency_fails_the_smoke_test(aws, monkeypatch):
+    """import が壊れていればドライランでも失敗し、SNS に通知される."""
+
+    def boom():
+        raise ModuleNotFoundError("No package metadata was found for httpx2")
+
+    monkeypatch.setattr(lh, "_preflight_imports", boom)
+    with pytest.raises(ModuleNotFoundError, match="httpx2"):
+        lh.handler({"report_type": "daily", "dry_run": True})
+    assert len(aws.sns.published) == 1

@@ -99,6 +99,17 @@ def _clean_secret(raw: str, secret_id: str) -> str:
     return value
 
 
+def _preflight_imports() -> None:
+    """LLM 呼び出しに必要な依存が import できるかだけ試す.
+
+    クライアントは生成しない（認証情報が無い dev でも通るようにするため）。
+    目的は **zip の中身が壊れていないことの確認**。
+    """
+    import anthropic  # noqa: F401  # 実行時に必要なのは import できること
+
+    log.info(logger, "依存の import を確認", anthropic=anthropic.__version__)
+
+
 def _publisher(bucket: str | None, settings: Settings) -> Publisher:
     if bucket:
         return S3Publisher(bucket)
@@ -160,7 +171,13 @@ def handler(event: dict[str, Any] | None, context: Any = None) -> dict[str, Any]
     notifier = Notifier(os.environ.get("ALERT_TOPIC_ARN"))
 
     try:
-        if not dry_run:
+        if dry_run:
+            # ドライランは LLM を呼ばないため、**依存の import 不備を
+            # 素通りさせてしまう**。実際に zip から dist-info を削って
+            # `httpx2` が import できない状態を dev のスモークテストが
+            # 検出できなかった（R-22 / A-188）。
+            _preflight_imports()
+        else:
             _load_api_key(os.environ.get("ANTHROPIC_SECRET_ID"))
 
         settings = load_settings()

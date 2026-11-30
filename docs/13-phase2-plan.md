@@ -394,6 +394,7 @@ Phase 2 の設計を、**実際のコードが Lambda で動くか**という観
 > | **R-14** OIDC の sub に数値 ID が必要 | ✅ **修正済み**（2026-11-27）。実機のクレームを確認して判明。bootstrap の再 apply が必要 |
 > | **R-15** Lambda のメモリ上限 512MB | ✅ **修正済み**（2026-11-27）。dev の apply で発覚。実測で 512MB は約 10 年分もつ |
 > | **R-16** CI に secrets CMK が必要 | ✅ **修正済み**（2026-11-27）。`kms:ViaService` で Secrets Manager 経由に限定。bootstrap の再 apply が必要 |
+> | **R-22** `dist-info` を削って Lambda が起動しない | ✅ **修正済み**（2026-11-30）。ビルドと CI に import 検証を追加 |
 > | **R-21** リソースポリシーの Deny が Lambda も拒否していた | ✅ **修正済み**（2026-11-29）。**本番を止める不具合**。deploy-prod の再実行が必要 |
 > | **R-20** 2 個目の Amplify アプリが作れない | 🔴 **回避策を実装**（2026-11-29）。1 アプリ・環境別ブランチ + IAM のブランチ単位分離 |
 > | ~~R-17~~ Amplify の CreateApp スロットリング | **R-20 に発展**。レート制限ではなかった | ⏳ **時間を置いて再 apply**。コード変更は不要。**アプリ数は 1/25 でクォータ余裕あり**＝純粋な API レート制限 |
@@ -729,6 +730,60 @@ TagResource / UntagResource
 > KmsKeyId: arn:aws:kms:...:key/6b2a2dd7-...
 > HasValue: false   ← 設計どおり（A-33）
 > ```
+
+---
+
+### ✅ R-22. `*.dist-info` を削って Lambda が起動しなくなった
+
+**[確認済: 実機 2026-11-30]**
+
+R-21 を直して本番 Lambda を実データで叩いたところ、起動時に落ちました。
+
+```
+PackageNotFoundError: No package metadata was found for httpx2
+  File "/var/task/anthropic/_types.py", line 35, in <module>
+    import httpx2
+  File "/var/task/httpx2/__version__.py", line 5
+    __version__ = version("httpx2")
+```
+
+`scripts/build_lambda.sh` が zip を小さくするために削っていました。
+
+```bash
+find "${STAGE}" -type d -name '*.dist-info' -prune -exec rm -rf {} +
+```
+
+**`httpx2` は import 時に `importlib.metadata.version("httpx2")` を呼ぶ**ため、
+メタデータが無いと起動できません。
+
+#### 節約する必要のないものを消していた
+
+zip は **6.2MB で上限 50MB**。削って得られるのは 0.5MB で、**失うのは
+起動可能性**でした。`tests` の削除も同じ理由で外し、**バイトコードだけ**
+落とすようにしました（A-189）。
+
+#### なぜ dev のスモークテストで気づけなかったか
+
+**ドライランは LLM を呼ばないため `anthropic` を import しません。**
+配線（S3 / Amplify / IAM）は全部通るのに、**本番で初めて import に失敗する**
+という穴がありました。
+
+対処を 2 つ入れました。
+
+| # | 対策 |
+|---|---|
+| **1** | ドライランでも `_preflight_imports()` で依存の import を試す（A-188）。クライアントは生成しないので認証情報が無い dev でも通る |
+| **2** | **ビルドスクリプト自身が import を検証する**。manylinux ホイールは Linux x86_64 でしか読めないため、その環境でだけ実行する。**GitHub Actions の ubuntu ランナーが条件を満たすので、CI がデプロイ前に捕まえる**（A-190） |
+
+```bash
+if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+  ( cd "${STAGE}" && python -c "import market_report.lambda_handler; import anthropic, ..." )
+fi
+```
+
+> **これが R-21 と同じ構図です。** 「許可されるはずのもの」「動くはずの経路」を
+> 実際に試していませんでした（A-187）。ドライランは配線の検証には有効ですが、
+> **実行経路の全部を通るわけではない**という前提を明示的に扱う必要がありました。
 
 ---
 
