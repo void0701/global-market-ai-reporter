@@ -64,3 +64,68 @@ def test_non_api_exception_is_returned_unchanged():
     """ステータスコードを持たない例外は包まない（原因を隠さないため）."""
     exc = ValueError("まったく別のエラー")
     assert _with_api_detail(exc) is exc
+
+
+class FakeResponse:
+    """httpx.Response の最小スタブ。ストリーミングで未読の状態を再現する."""
+
+    def __init__(self, text: str, *, readable: bool = True):
+        self._text = text
+        self._read = False
+        self._readable = readable
+        self.reads = 0
+
+    def read(self) -> None:
+        self.reads += 1
+        if not self._readable:
+            raise RuntimeError("ResponseNotRead")
+        self._read = True
+
+    @property
+    def text(self) -> str:
+        if not self._read and self._readable:
+            raise RuntimeError("ResponseNotRead")
+        return self._text
+
+
+class FakeStreamError(Exception):
+    """ストリーミング時の APIStatusError。body は None になる."""
+
+    def __init__(self, status_code: int, response: FakeResponse):
+        super().__init__(f"Error code: {status_code}")
+        self.status_code = status_code
+        self.body = None
+        self.message = f"Error code: {status_code}"
+        self.response = response
+
+
+def test_streaming_error_reads_the_response_body():
+    """body が None でもレスポンスを読んで原因を出す（R-23 の本体）."""
+    resp = FakeResponse(
+        '{"type":"error","error":{"type":"invalid_request_error",'
+        '"message":"Your credit balance is too low to access the API"}}'
+    )
+    out = str(_with_api_detail(FakeStreamError(400, resp)))
+    assert "credit balance is too low" in out
+    assert "Billing" in out
+    assert resp.reads == 1
+
+
+def test_non_json_response_body_is_shown_as_text():
+    resp = FakeResponse("upstream timeout")
+    out = str(_with_api_detail(FakeStreamError(502, resp)))
+    assert "upstream timeout" in out
+
+
+def test_unreadable_response_does_not_raise():
+    """読めなくても例外にせず、情報が無いことが分かる形にする."""
+    resp = FakeResponse("", readable=False)
+    out = str(_with_api_detail(FakeStreamError(400, resp)))
+    assert "400" in out
+    assert "(本文なし)" in out
+
+
+def test_error_code_only_message_is_not_echoed_as_detail():
+    """`Error code: 400` を本文として出すと原因が分からず紛らわしい."""
+    exc = FakeApiError(400, None, message="Error code: 400")
+    assert "(本文なし)" in str(_with_api_detail(exc))

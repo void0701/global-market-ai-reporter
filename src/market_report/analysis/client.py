@@ -70,6 +70,45 @@ class BedrockAnalysisError(RuntimeError):
     """解析呼び出しが最終的に失敗した."""
 
 
+def _detail_from_body(body: object) -> str:
+    """``APIStatusError.body`` から人間が読める説明を取り出す."""
+    if isinstance(body, dict):
+        inner = body.get("error")
+        if isinstance(inner, dict):
+            return str(inner.get("message") or inner)
+        return str(body)
+    if isinstance(body, str) and body.strip():
+        return body.strip()
+    return ""
+
+
+def _detail_from_response(response: object) -> str:
+    """HTTP レスポンス本体を読んで説明を取り出す.
+
+    ストリーミング要求では SDK が本体を読まずに閉じるため、ここで読む。
+    読めない / JSON でない場合は素のテキストを返す。
+    """
+    if response is None:
+        return ""
+    try:
+        reader = getattr(response, "read", None)
+        if callable(reader):
+            reader()
+    except Exception:  # noqa: BLE001 - 読めなければ諦める
+        pass
+    text = ""
+    try:
+        text = str(getattr(response, "text", "") or "").strip()
+    except Exception:  # noqa: BLE001 - 同上
+        return ""
+    if not text:
+        return ""
+    try:
+        return _detail_from_body(json.loads(text)) or text[:500]
+    except ValueError:
+        return text[:500]
+
+
 def _with_api_detail(exc: Exception) -> Exception:
     """API エラーの本文を例外メッセージに畳み込む.
 
@@ -81,13 +120,20 @@ def _with_api_detail(exc: Exception) -> Exception:
     if status is None:
         return exc
 
-    detail = ""
-    body = getattr(exc, "body", None)
-    if isinstance(body, dict):
-        inner = body.get("error")
-        detail = str(inner.get("message") or inner) if isinstance(inner, dict) else str(body)
+    detail = _detail_from_body(getattr(exc, "body", None))
     if not detail:
-        detail = str(getattr(exc, "message", "") or "")
+        # > ### ストリーミングでは body が空になる
+        # >
+        # > SDK の `_make_status_error_from_response` は、レスポンスが
+        # > **閉じられていて未消費**の場合に `body = None` とし、
+        # > メッセージを `Error code: 400` だけにする。ストリーミング要求では
+        # > これに該当するため、**レスポンス本体を自分で読む**必要がある
+        # > （docs/13 §8 R-23）。
+        detail = _detail_from_response(getattr(exc, "response", None))
+    if not detail:
+        message = str(getattr(exc, "message", "") or "")
+        # "Error code: 400" しか入っていない場合は情報が無いので空扱いにする
+        detail = "" if message.startswith("Error code:") else message
 
     hint = ""
     lowered = detail.lower()
